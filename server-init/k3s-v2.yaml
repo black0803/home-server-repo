@@ -30,12 +30,19 @@
             up|dhcp4-change)
               IPV4_DNS=$(resolvectl dns | grep -oE '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b' | awk '!seen[$0]++')
               if [ -n "$IPV4_DNS" ]; then
-                printf "nameserver %s\n" $IPV4_DNS > {{ k3s_resolv_conf_path }}
+                NEW_CONTENT=$(printf "nameserver %s\n" $IPV4_DNS)
+                OLD_CONTENT=$(cat {{ k3s_resolv_conf_path }} 2>/dev/null)
+                if [ "$NEW_CONTENT" != "$OLD_CONTENT" ]; then
+                  printf "%s\n" "$NEW_CONTENT" > {{ k3s_resolv_conf_path }}
+                  if /usr/bin/systemctl is-active --quiet k3s && [ -f {{ kubeconfig_path }} ] && command -v /usr/local/bin/kubectl >/dev/null 2>&1; then
+                    KUBECONFIG={{ kubeconfig_path }} /usr/local/bin/kubectl rollout restart deployment/coredns -n kube-system >/dev/null 2>&1 || true
+                  fi
+                fi
               fi
               ;;
           esac
 
-    - name: Seed or refresh IPv4-only resolv.conf from active NetworkManager DNS
+    - name: Seed or refresh IPv4-only resolv.conf (and reload CoreDNS if changed)
       ansible.builtin.command:
         cmd: /etc/NetworkManager/dispatcher.d/99-k3s-resolv lo up
       changed_when: false
