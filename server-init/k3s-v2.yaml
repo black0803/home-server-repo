@@ -18,16 +18,40 @@
     flux_cluster_path: ./flux/cluster
 
   tasks:
-    - name: Create IPv4-only resolv.conf for K3s CoreDNS
+    - name: Install NetworkManager dispatcher script for dynamic IPv4 K3s DNS
       ansible.builtin.copy:
-        dest: "{{ k3s_resolv_conf_path }}"
+        dest: /etc/NetworkManager/dispatcher.d/99-k3s-resolv
         owner: root
         group: root
-        mode: "0644"
+        mode: "0755"
         content: |
-          nameserver 1.1.1.1
-          nameserver 8.8.8.8
-      register: k3s_resolv_conf
+          #!/bin/bash
+          case "$2" in
+            up|dhcp4-change)
+              IPV4_DNS=$(resolvectl dns | grep -oE '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b' | awk '!seen[$0]++')
+              if [ -n "$IPV4_DNS" ]; then
+                printf "nameserver %s\n" $IPV4_DNS > {{ k3s_resolv_conf_path }}
+              fi
+              ;;
+          esac
+
+    - name: Seed or refresh IPv4-only resolv.conf from active NetworkManager DNS
+      ansible.builtin.command:
+        cmd: /etc/NetworkManager/dispatcher.d/99-k3s-resolv lo up
+      changed_when: false
+
+    - name: Ensure firewalld masquerading and trusted K3s CIDRs are enabled
+      ansible.posix.firewalld:
+        zone: "{{ item.zone | default(omit) }}"
+        masquerade: "{{ item.masquerade | default(omit) }}"
+        source: "{{ item.source | default(omit) }}"
+        permanent: true
+        immediate: true
+        state: enabled
+      loop:
+        - { masquerade: true }
+        - { zone: "trusted", source: "10.42.0.0/16" }
+        - { zone: "trusted", source: "10.43.0.0/16" }
 
     - name: Download K3s install script
       ansible.builtin.get_url:
@@ -51,17 +75,10 @@
       ansible.builtin.command:
         cmd: /tmp/k3s-install.sh
       environment:
+        INSTALL_KS3_EXEC: "{{ k3s_exec_args }}"
         INSTALL_K3S_EXEC: "{{ k3s_exec_args }}"
         INSTALL_K3S_SKIP_DOWNLOAD: "{{ 'true' if k3s_binary.stat.exists else 'false' }}"
       when: not k3s_binary.stat.exists or k3s_unit_check.rc != 0
-      register: k3s_install
-
-    - name: Restart K3s if resolv.conf changed without unit regeneration
-      ansible.builtin.systemd:
-        name: k3s
-        state: restarted
-        daemon_reload: true
-      when: k3s_resolv_conf.changed and not k3s_install.changed
 
     - name: Ensure K3s server manifests directory exists
       ansible.builtin.file:
