@@ -17,30 +17,15 @@ spec:
     controller:
       type: daemonset
       hostNetwork: true
-      hostPID: true
+      hostPID: false
       dnsPolicy: ClusterFirstWithHostNet
-      volumes:
-        extra:
-          - name: hostfs
-            hostPath:
-              path: /
-          - name: journal
-            hostPath:
-              path: /var/log/journal
     podSecurityContext:
       seLinuxOptions:
-        type: spc_t
+        type: container_logreader_t
 
     alloy:
       mounts:
-        varlog: true   # Automatically mounts /var/log/pods
-        extra:
-          - name: hostfs
-            mountPath: /hostfs
-            readOnly: true
-          - name: journal
-            mountPath: /var/log/journal
-            readOnly: true
+        varlog: true   # Mounts /var/log/pods (covered by container_logreader_t)
       resources:
         requests:
           cpu: 50m
@@ -48,16 +33,19 @@ spec:
         limits:
           cpu: 300m
           memory: 384Mi
+      securityContext:
+        runAsUser: 0
+        privileged: false
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop:
+            - ALL
       configMap:
         content: |-
-          // 1. Fedora Host Metrics
-          prometheus.exporter.unix "host" {
-            rootfs_path = "/hostfs"
-            procfs_path = "/hostfs/proc"
-            sysfs_path  = "/hostfs/sys"
-          }
+          // 1. Fedora Host Metrics via native systemd node_exporter (loopback)
           prometheus.scrape "host" {
-            targets    = prometheus.exporter.unix.host.targets
+            targets    = [{"__address__" = "127.0.0.1:9100", "instance" = "black0803-home-server"}]
             forward_to = [otelcol.receiver.prometheus.lgtm.receiver]
           }
 
@@ -91,5 +79,34 @@ spec:
           otelcol.exporter.otlphttp "lgtm" {
             client {
               endpoint = "http://otel-lgtm.observability.svc.cluster.local:4318"
+            }
+          }
+
+          // 5. Kubernetes Pod Logs -> Loki (otel-lgtm)
+          discovery.kubernetes "pods" {
+            role = "pod"
+          }
+          discovery.relabel "pod_logs" {
+            targets = discovery.kubernetes.pods.targets
+            rule {
+              source_labels = ["__meta_kubernetes_namespace"]
+              target_label  = "namespace"
+            }
+            rule {
+              source_labels = ["__meta_kubernetes_pod_name"]
+              target_label  = "pod"
+            }
+            rule {
+              source_labels = ["__meta_kubernetes_pod_container_name"]
+              target_label  = "container"
+            }
+          }
+          loki.source.kubernetes "pods" {
+            targets    = discovery.relabel.pod_logs.output
+            forward_to = [loki.write.lgtm.receiver]
+          }
+          loki.write "lgtm" {
+            endpoint {
+              url = "http://otel-lgtm.observability.svc.cluster.local:3100/loki/api/v1/push"
             }
           }
