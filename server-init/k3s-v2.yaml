@@ -28,32 +28,40 @@
           nameserver 1.1.1.1
           nameserver 8.8.8.8
       register: k3s_resolv_conf
+
     - name: Download K3s install script
       ansible.builtin.get_url:
         url: https://get.k3s.io
         dest: /tmp/k3s-install.sh
         mode: "0755"
 
-    - name: Install K3s server
+    - name: Check if K3s binary is already installed
+      ansible.builtin.stat:
+        path: /usr/local/bin/k3s
+      register: k3s_binary
+
+    - name: Check if current systemd unit already has the desired exec args
+      ansible.builtin.command:
+        cmd: grep -Fq -- "--resolv-conf={{ k3s_resolv_conf_path }}" /etc/systemd/system/k3s.service
+      register: k3s_unit_check
+      failed_when: false
+      changed_when: false
+
+    - name: Install or reconfigure K3s server
       ansible.builtin.command:
         cmd: /tmp/k3s-install.sh
-        creates: /usr/local/bin/k3s
       environment:
         INSTALL_K3S_EXEC: "{{ k3s_exec_args }}"
+        INSTALL_K3S_SKIP_DOWNLOAD: "{{ 'true' if k3s_binary.stat.exists else 'false' }}"
+      when: not k3s_binary.stat.exists or k3s_unit_check.rc != 0
+      register: k3s_install
 
-    - name: Ensure K3s service uses updated exec args on existing installs
-      ansible.builtin.lineinfile:
-        path: /etc/systemd/system/k3s.service
-        regexp: '^ExecStart=/usr/local/bin/k3s'
-        line: "ExecStart=/usr/local/bin/k3s {{ k3s_exec_args }}"
-      register: k3s_service_unit
-
-    - name: Reload systemd and restart K3s if service flags or resolv.conf changed
+    - name: Restart K3s if resolv.conf changed without unit regeneration
       ansible.builtin.systemd:
         name: k3s
         state: restarted
         daemon_reload: true
-      when: k3s_resolv_conf.changed or k3s_service_unit.changed
+      when: k3s_resolv_conf.changed and not k3s_install.changed
 
     - name: Ensure K3s server manifests directory exists
       ansible.builtin.file:
