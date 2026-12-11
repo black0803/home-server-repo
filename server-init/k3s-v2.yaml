@@ -118,46 +118,65 @@
         state: present
         timeout: 120
 
-    - name: Install Prometheus node_exporter package on Fedora
-      ansible.builtin.dnf:
-        name: golang-github-prometheus-node-exporter
-        state: present
+    - name: Create dedicated system user for node_exporter
+      ansible.builtin.user:
+        name: node_exporter
+        system: true
+        shell: /sbin/nologin
+        create_home: false
 
-    - name: Configure node_exporter to listen only on 127.0.0.1:9100
-      ansible.builtin.copy:
-        dest: /etc/sysconfig/prometheus-node-exporter
-        owner: root
-        group: root
-        mode: "0644"
-        content: |
-          OPTIONS="--web.listen-address=127.0.0.1:9100 --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run/k3s|var/lib/rancher/k3s|var/lib/containers)($|/)"
-      notify: Restart prometheus-node-exporter
+    - name: Download and extract Prometheus node_exporter binary
+      ansible.builtin.unarchive:
+        src: "https://github.com/prometheus/node_exporter/releases/download/v1.9.1/node_exporter-1.9.1.linux-amd64.tar.gz"
+        dest: /usr/local/bin
+        remote_src: true
+        extra_opts:
+          - "--strip-components=1"
+          - "--wildcards"
+          - "*/node_exporter"
+        creates: /usr/local/bin/node_exporter
 
-    - name: Ensure systemd drop-in directory exists for prometheus-node-exporter
+    - name: Ensure permissions and SELinux bin_t context on node_exporter binary
       ansible.builtin.file:
-        path: /etc/systemd/system/prometheus-node-exporter.service.d
-        state: directory
+        path: /usr/local/bin/node_exporter
         owner: root
         group: root
         mode: "0755"
+        setype: bin_t
 
-    - name: Harden prometheus-node-exporter systemd unit
+    - name: Create hardened systemd unit for node_exporter (loopback only)
       ansible.builtin.copy:
-        dest: /etc/systemd/system/prometheus-node-exporter.service.d/override.conf
+        dest: /etc/systemd/system/node_exporter.service
         owner: root
         group: root
         mode: "0644"
         content: |
+          [Unit]
+          Description=Prometheus Node Exporter
+          Wants=network-online.target
+          After=network-online.target
+
           [Service]
+          User=node_exporter
+          Group=node_exporter
+          Type=simple
+          ExecStart=/usr/local/bin/node_exporter \
+            --web.listen-address=127.0.0.1:9100 \
+            --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run/k3s|var/lib/rancher/k3s|var/lib/containers)($|/)
+          Restart=always
+          RestartSec=5
           NoNewPrivileges=yes
           ProtectSystem=strict
           ProtectHome=yes
           PrivateTmp=yes
-      notify: Restart prometheus-node-exporter
 
-    - name: Enable and start prometheus-node-exporter
+          [Install]
+          WantedBy=multi-user.target
+      notify: Restart node_exporter
+
+    - name: Enable and start node_exporter
       ansible.builtin.systemd:
-        name: prometheus-node-exporter
+        name: node_exporter
         enabled: true
         state: started
         daemon_reload: true
@@ -234,8 +253,8 @@
         'configured' in flux_kustomization_result.stdout
 
   handlers:
-    - name: Restart prometheus-node-exporter
+    - name: Restart node_exporter
       ansible.builtin.systemd:
-        name: prometheus-node-exporter
+        name: node_exporter
         state: restarted
         daemon_reload: true
