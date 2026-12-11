@@ -135,7 +135,6 @@ spec:
             }
           }
           loki.source.kubernetes "pods" {
-            targets       = discovery.relabel.pod_logs.output
-            tail_from_end = true
-            forward_to    = [otelcol.receiver.loki.lgtm.receiver]
+            targets    = discovery.relabel.pod_logs.output
+            forward_to = [otelcol.receiver.loki.lgtm.receiver]
           }
