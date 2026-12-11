@@ -56,9 +56,9 @@ spec:
             forward_to = [otelcol.receiver.prometheus.lgtm.receiver]
           }
 
-          // 2. Native llama-server Metrics (start llama-server with --metrics)
+          // 2. Native llama-server Metrics (uncomment when llama-server runs with --metrics)
           prometheus.scrape "llama" {
-            targets    = [{"__address__" = "127.0.0.1:8081"}]
+            targets    = [{"__address__" = "127.0.0.1:8080", "instance" = "llama-server"}]
             forward_to = [otelcol.receiver.prometheus.lgtm.receiver]
           }
 
@@ -77,10 +77,15 @@ spec:
             forward_to = [otelcol.receiver.prometheus.lgtm.receiver]
           }
 
-          // 4. Forward all metrics to otel-lgtm via OTLP
+          // 4. Forward all metrics & logs to otel-lgtm via OTLP (port 4318)
           otelcol.receiver.prometheus "lgtm" {
             output {
               metrics = [otelcol.exporter.otlphttp.lgtm.input]
+            }
+          }
+          otelcol.receiver.loki "lgtm" {
+            output {
+              logs = [otelcol.exporter.otlphttp.lgtm.input]
             }
           }
           otelcol.exporter.otlphttp "lgtm" {
@@ -89,7 +94,7 @@ spec:
             }
           }
 
-          // 5. Kubernetes Pod Logs -> Loki (otel-lgtm)
+          // 5. Kubernetes Pod Logs -> OTLP -> Loki (otel-lgtm)
           discovery.kubernetes "pods" {
             role = "pod"
           }
@@ -110,10 +115,5 @@ spec:
           }
           loki.source.kubernetes "pods" {
             targets    = discovery.relabel.pod_logs.output
-            forward_to = [loki.write.lgtm.receiver]
-          }
-          loki.write "lgtm" {
-            endpoint {
-              url = "http://otel-lgtm.observability.svc.cluster.local:3100/loki/api/v1/push"
-            }
+            forward_to = [otelcol.receiver.loki.lgtm.receiver]
           }
