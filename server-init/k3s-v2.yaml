@@ -4,11 +4,13 @@
   become: true
 
   vars:
+    k3s_resolv_conf_path: /etc/k3s-resolv.conf
     k3s_exec_args: >-
       server
       --selinux
       --write-kubeconfig-mode 644
       --kube-apiserver-arg=bind-address=127.0.0.1
+      --resolv-conf={{ k3s_resolv_conf_path }}
     kubeconfig_path: /etc/rancher/k3s/k3s.yaml
     github_owner: black0803
     github_repo: home-server-repo
@@ -16,6 +18,16 @@
     flux_cluster_path: ./flux/cluster
 
   tasks:
+    - name: Create IPv4-only resolv.conf for K3s CoreDNS
+      ansible.builtin.copy:
+        dest: "{{ k3s_resolv_conf_path }}"
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          nameserver 1.1.1.1
+          nameserver 8.8.8.8
+      register: k3s_resolv_conf
     - name: Download K3s install script
       ansible.builtin.get_url:
         url: https://get.k3s.io
@@ -28,6 +40,20 @@
         creates: /usr/local/bin/k3s
       environment:
         INSTALL_K3S_EXEC: "{{ k3s_exec_args }}"
+
+    - name: Ensure K3s service uses updated exec args on existing installs
+      ansible.builtin.lineinfile:
+        path: /etc/systemd/system/k3s.service
+        regexp: '^ExecStart=/usr/local/bin/k3s'
+        line: "ExecStart=/usr/local/bin/k3s {{ k3s_exec_args }}"
+      register: k3s_service_unit
+
+    - name: Reload systemd and restart K3s if service flags or resolv.conf changed
+      ansible.builtin.systemd:
+        name: k3s
+        state: restarted
+        daemon_reload: true
+      when: k3s_resolv_conf.changed or k3s_service_unit.changed
 
     - name: Ensure K3s server manifests directory exists
       ansible.builtin.file:
@@ -83,30 +109,30 @@
         'configured' in flux_install_result.stderr
 
     - name: Create flux-system GitRepository source
-      ansible.builtin.command:
-        cmd: >
-          flux create source git flux-system
-          --url=https://github.com/{{ github_owner }}/{{ github_repo }}
-          --branch={{ github_branch }}
-          --interval=1m
+      ansible.builtin.shell: >
+        flux create source git flux-system
+        --url=https://github.com/{{ github_owner }}/{{ github_repo }}
+        --branch={{ github_branch }}
+        --interval=1m
+        --export | kubectl apply -f -
       environment:
         KUBECONFIG: "{{ kubeconfig_path }}"
       register: flux_source_result
       changed_when: >-
-        'GitRepository created' in flux_source_result.stderr or
-        'GitRepository updated' in flux_source_result.stderr
+        'created' in flux_source_result.stdout or
+        'configured' in flux_source_result.stdout
 
     - name: Create flux-system Kustomization
-      ansible.builtin.command:
-        cmd: >
-          flux create kustomization flux-system
-          --source=GitRepository/flux-system
-          --path={{ flux_cluster_path }}
-          --prune=true
-          --interval=10m
+      ansible.builtin.shell: >
+        flux create kustomization flux-system
+        --source=GitRepository/flux-system
+        --path={{ flux_cluster_path }}
+        --prune=true
+        --interval=10m
+        --export | kubectl apply -f -
       environment:
         KUBECONFIG: "{{ kubeconfig_path }}"
       register: flux_kustomization_result
       changed_when: >-
-        'Kustomization created' in flux_kustomization_result.stderr or
-        'Kustomization updated' in flux_kustomization_result.stderr
+        'created' in flux_kustomization_result.stdout or
+        'configured' in flux_kustomization_result.stdout
