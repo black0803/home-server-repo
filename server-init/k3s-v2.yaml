@@ -82,7 +82,6 @@
       ansible.builtin.command:
         cmd: /tmp/k3s-install.sh
       environment:
-        INSTALL_KS3_EXEC: "{{ k3s_exec_args }}"
         INSTALL_K3S_EXEC: "{{ k3s_exec_args }}"
         INSTALL_K3S_SKIP_DOWNLOAD: "{{ 'true' if k3s_binary.stat.exists else 'false' }}"
       when: not k3s_binary.stat.exists or k3s_unit_check.rc != 0
@@ -130,15 +129,36 @@
         cmd: /tmp/flux-install.sh
         creates: /usr/local/bin/flux
 
-    - name: Install FluxCD controllers into K3s
+    - name: Check if FluxCD is already installed in cluster
+      ansible.builtin.command:
+        cmd: kubectl get namespace flux-system
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: flux_ns_check
+      failed_when: false
+      changed_when: false
+
+    - name: Install FluxCD controllers into K3s (fresh cluster)
       ansible.builtin.command:
         cmd: flux install --timeout=15m
       environment:
         KUBECONFIG: "{{ kubeconfig_path }}"
+      when: flux_ns_check.rc != 0
       register: flux_install_result
       changed_when: >-
         'created' in flux_install_result.stderr or
         'configured' in flux_install_result.stderr
+
+    - name: Reconcile FluxCD controller manifests on existing install
+      ansible.builtin.shell:
+        cmd: flux install --export | kubectl apply -f -
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      when: flux_ns_check.rc == 0
+      register: flux_upgrade_result
+      changed_when: >-
+        'created' in flux_upgrade_result.stdout or
+        'configured' in flux_upgrade_result.stdout
 
     - name: Create flux-system GitRepository source
       ansible.builtin.shell: >
