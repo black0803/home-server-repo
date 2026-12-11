@@ -53,6 +53,13 @@ spec:
           ports:
             - containerPort: 8096
               name: http
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: 2000m
+              memory: 3Gi
           volumeMounts:
             - name: config
               mountPath: /config

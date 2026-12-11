@@ -40,6 +40,13 @@ spec:
           - name: journal
             mountPath: /var/log/journal
             readOnly: true
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          cpu: 300m
+          memory: 384Mi
       configMap:
         content: |-
           // 1. Fedora Host Metrics
