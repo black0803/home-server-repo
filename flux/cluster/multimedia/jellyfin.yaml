@@ -20,18 +20,18 @@ spec:
             - sh
             - -c
             - |
-              mkdir -p /config/config
-              if [ -f /config/config/network.xml ]; then
-                sed -i -E 's|<BaseUrl>.*</BaseUrl>|<BaseUrl>jellyfin</BaseUrl>|g; s|<BaseUrl\s*/>|<BaseUrl>jellyfin</BaseUrl>|g' /config/config/network.xml
+              rm -rf /config/config
+              if [ -f /config/network.xml ]; then
+                sed -i -E 's|<BaseUrl>.*</BaseUrl>|<BaseUrl>/jellyfin</BaseUrl>|g; s|<BaseUrl\s*/>|<BaseUrl>/jellyfin</BaseUrl>|g' /config/network.xml
               else
-                cat <<EOF > /config/config/network.xml
+                cat <<EOF > /config/network.xml
               <?xml version="1.0" encoding="utf-8"?>
               <NetworkConfiguration xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
-                <BaseUrl>jellyfin</BaseUrl>
+                <BaseUrl>/jellyfin</BaseUrl>
               </NetworkConfiguration>
               EOF
               fi
-              chown -R 1000:1000 /config/config
+              chown -R 1000:1000 /config
           volumeMounts:
             - name: config
               mountPath: /config
