@@ -22,7 +22,11 @@ spec:
             - |
               rm -rf /config/config
               if [ -f /config/network.xml ]; then
-                sed -i -E 's|<BaseUrl>.*</BaseUrl>|<BaseUrl>/jellyfin</BaseUrl>|g; s|<BaseUrl\s*/>|<BaseUrl>/jellyfin</BaseUrl>|g' /config/network.xml
+                if grep -q '<BaseUrl' /config/network.xml; then
+                  sed -i -E 's|<BaseUrl>.*</BaseUrl>|<BaseUrl>/jellyfin</BaseUrl>|g; s|<BaseUrl\s*/>|<BaseUrl>/jellyfin</BaseUrl>|g' /config/network.xml
+                else
+                  sed -i 's|</NetworkConfiguration>|  <BaseUrl>/jellyfin</BaseUrl>\n</NetworkConfiguration>|g' /config/network.xml
+                fi
               else
                 cat <<EOF > /config/network.xml
               <?xml version="1.0" encoding="utf-8"?>
