@@ -1,0 +1,87 @@
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: grafana-alloy
+  namespace: observability
+spec:
+  interval: 1h
+  chart:
+    spec:
+      chart: alloy
+      version: ">=0.12.0"
+      sourceRef:
+        kind: HelmRepository
+        name: grafana
+        namespace: flux-system
+  values:
+    controller:
+      type: daemonset
+      hostNetwork: true
+      hostPID: true
+      volumes:
+        extra:
+          - name: hostfs
+            hostPath:
+              path: /
+          - name: journal
+            hostPath:
+              path: /var/log/journal
+    podSecurityContext:
+      seLinuxOptions:
+        type: spc_t
+
+    alloy:
+      mounts:
+        varlog: true   # Automatically mounts /var/log/pods
+        extra:
+          - name: hostfs
+            mountPath: /hostfs
+            readOnly: true
+          - name: journal
+            mountPath: /var/log/journal
+            readOnly: true
+      configMap:
+        content: |-
+          // 1. Fedora Host Metrics
+          prometheus.exporter.unix "host" {
+            rootfs_path = "/hostfs"
+            procfs_path = "/hostfs/proc"
+            sysfs_path  = "/hostfs/sys"
+          }
+          prometheus.scrape "host" {
+            targets    = prometheus.exporter.unix.host.targets
+            forward_to = [otelcol.receiver.prometheus.lgtm.receiver]
+          }
+
+          // 2. Native llama-server Metrics (start llama-server with --metrics)
+          prometheus.scrape "llama" {
+            targets    = [{"__address__" = "127.0.0.1:8081"}]
+            forward_to = [otelcol.receiver.prometheus.lgtm.receiver]
+          }
+
+          // 3. K3s Kubelet & Container (cAdvisor) Metrics
+          discovery.kubernetes "nodes" {
+            role = "node"
+          }
+          prometheus.scrape "cadvisor" {
+            targets           = discovery.kubernetes.nodes.targets
+            scheme            = "https"
+            metrics_path      = "/metrics/cadvisor"
+            bearer_token_file = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+            tls_config {
+              insecure_skip_verify = true
+            }
+            forward_to = [otelcol.receiver.prometheus.lgtm.receiver]
+          }
+
+          // 4. Forward all metrics to otel-lgtm via OTLP
+          otelcol.receiver.prometheus "lgtm" {
+            output {
+              metrics = [otelcol.exporter.otlphttp.lgtm.input]
+            }
+          }
+          otelcol.exporter.otlphttp "lgtm" {
+            client {
+              endpoint = "http://otel-lgtm.observability.svc.cluster.local:4318"
+            }
+          }

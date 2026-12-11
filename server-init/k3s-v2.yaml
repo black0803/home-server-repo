@@ -1,0 +1,112 @@
+---
+- name: Install and bootstrap K3s and FluxCD
+  hosts: all
+  become: true
+
+  vars:
+    k3s_exec_args: >-
+      server
+      --selinux
+      --write-kubeconfig-mode 644
+      --kube-apiserver-arg=bind-address=127.0.0.1
+    kubeconfig_path: /etc/rancher/k3s/k3s.yaml
+    github_owner: black0803
+    github_repo: home-server-repo
+    github_branch: main
+    flux_cluster_path: ./flux/cluster
+
+  tasks:
+    - name: Download K3s install script
+      ansible.builtin.get_url:
+        url: https://get.k3s.io
+        dest: /tmp/k3s-install.sh
+        mode: "0755"
+
+    - name: Install K3s server
+      ansible.builtin.command:
+        cmd: /tmp/k3s-install.sh
+        creates: /usr/local/bin/k3s
+      environment:
+        INSTALL_K3S_EXEC: "{{ k3s_exec_args }}"
+
+    - name: Ensure K3s server manifests directory exists
+      ansible.builtin.file:
+        path: /var/lib/rancher/k3s/server/manifests
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Configure Traefik loadBalancerIP to 127.0.0.1
+      ansible.builtin.copy:
+        dest: /var/lib/rancher/k3s/server/manifests/traefik-config.yaml
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          apiVersion: helm.cattle.io/v1
+          kind: HelmChartConfig
+          metadata:
+            name: traefik
+            namespace: kube-system
+          spec:
+            valuesContent: |-
+              service:
+                spec:
+                  loadBalancerIP: 127.0.0.1
+
+    - name: Wait for K3s API server and kubeconfig to become ready
+      ansible.builtin.wait_for:
+        path: "{{ kubeconfig_path }}"
+        state: present
+        timeout: 120
+
+    - name: Download FluxCD install script
+      ansible.builtin.get_url:
+        url: https://fluxcd.io/install.sh
+        dest: /tmp/flux-install.sh
+        mode: "0755"
+
+    - name: Install FluxCD CLI
+      ansible.builtin.command:
+        cmd: /tmp/flux-install.sh
+        creates: /usr/local/bin/flux
+
+    - name: Install FluxCD controllers into K3s
+      ansible.builtin.command:
+        cmd: flux install
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: flux_install_result
+      changed_when: >-
+        'created' in flux_install_result.stderr or
+        'configured' in flux_install_result.stderr
+
+    - name: Create flux-system GitRepository source
+      ansible.builtin.command:
+        cmd: >
+          flux create source git flux-system
+          --url=https://github.com/{{ github_owner }}/{{ github_repo }}
+          --branch={{ github_branch }}
+          --interval=1m
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: flux_source_result
+      changed_when: >-
+        'GitRepository created' in flux_source_result.stderr or
+        'GitRepository updated' in flux_source_result.stderr
+
+    - name: Create flux-system Kustomization
+      ansible.builtin.command:
+        cmd: >
+          flux create kustomization flux-system
+          --source=GitRepository/flux-system
+          --path={{ flux_cluster_path }}
+          --prune=true
+          --interval=10m
+      environment:
+        KUBECONFIG: "{{ kubeconfig_path }}"
+      register: flux_kustomization_result
+      changed_when: >-
+        'Kustomization created' in flux_kustomization_result.stderr or
+        'Kustomization updated' in flux_kustomization_result.stderr
