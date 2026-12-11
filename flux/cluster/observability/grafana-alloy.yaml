@@ -53,6 +53,7 @@ spec:
           // 1. Fedora Host Metrics via native systemd node_exporter (loopback)
           prometheus.scrape "host" {
             targets    = [{"__address__" = "127.0.0.1:9100", "instance" = "black0803-home-server"}]
+            job_name   = "node_exporter"
             forward_to = [otelcol.receiver.prometheus.lgtm.receiver]
           }
 
