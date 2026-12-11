@@ -56,7 +56,7 @@ spec:
             forward_to = [otelcol.receiver.prometheus.lgtm.receiver]
           }
 
-          // 2. Native llama-server Metrics (uncomment when llama-server runs with --metrics)
+          // 2. Native llama-server Metrics (running with --metrics on 8080)
           prometheus.scrape "llama" {
             targets    = [{"__address__" = "127.0.0.1:8080", "instance" = "llama-server"}]
             forward_to = [otelcol.receiver.prometheus.lgtm.receiver]
@@ -77,29 +77,50 @@ spec:
             forward_to = [otelcol.receiver.prometheus.lgtm.receiver]
           }
 
-          // 4. Forward all metrics & logs to otel-lgtm via OTLP (port 4318)
+          // 4. Batch & forward all metrics and logs to otel-lgtm via OTLP (port 4318)
           otelcol.receiver.prometheus "lgtm" {
             output {
-              metrics = [otelcol.exporter.otlphttp.lgtm.input]
+              metrics = [otelcol.processor.batch.lgtm.input]
             }
           }
           otelcol.receiver.loki "lgtm" {
             output {
-              logs = [otelcol.exporter.otlphttp.lgtm.input]
+              logs = [otelcol.processor.batch.lgtm.input]
+            }
+          }
+          otelcol.processor.batch "lgtm" {
+            send_batch_size     = 1000
+            send_batch_max_size = 2000
+            timeout             = "2s"
+            output {
+              metrics = [otelcol.exporter.otlphttp.lgtm.input]
+              logs    = [otelcol.exporter.otlphttp.lgtm.input]
             }
           }
           otelcol.exporter.otlphttp "lgtm" {
             client {
               endpoint = "http://otel-lgtm.observability.svc.cluster.local:4318"
             }
+            sending_queue {
+              enabled       = true
+              num_consumers = 4
+              queue_size    = 5000
+            }
           }
 
-          // 5. Kubernetes Pod Logs -> OTLP -> Loki (otel-lgtm)
+          // 5. Kubernetes Pod Logs -> Batch -> OTLP -> Loki (otel-lgtm)
           discovery.kubernetes "pods" {
             role = "pod"
           }
           discovery.relabel "pod_logs" {
             targets = discovery.kubernetes.pods.targets
+
+            // Drop grafana-alloy's own logs to prevent export-error feedback loops
+            rule {
+              source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+              regex         = "alloy"
+              action        = "drop"
+            }
             rule {
               source_labels = ["__meta_kubernetes_namespace"]
               target_label  = "namespace"
@@ -114,6 +135,7 @@ spec:
             }
           }
           loki.source.kubernetes "pods" {
-            targets    = discovery.relabel.pod_logs.output
-            forward_to = [otelcol.receiver.loki.lgtm.receiver]
+            targets       = discovery.relabel.pod_logs.output
+            tail_from_end = true
+            forward_to    = [otelcol.receiver.loki.lgtm.receiver]
           }
