@@ -7,8 +7,22 @@ data:
   servers.json: |
     {
       "mcpServers": {
-        "kubernetes": {
-          "url": "http://mcp-grafana.mcp.svc.cluster.local:8000/sse"
+        "grafana": {
+          "url": "http://mcp-grafana.mcp.svc.cluster.local:8000/sse",
+          "transport": "sse"
         }
       }
     }
+  gateway.py: |
+    import json
+    from fastmcp.server import create_proxy
+
+    with open("/config/servers.json") as f:
+        config = json.load(f)
+
+    # Creates a unified proxy with prefixed tool names (e.g., grafana_...)
+    proxy = create_proxy(config, name="mcp-gateway")
+
+    if __name__ == "__main__":
+        proxy.run(transport="sse", host="0.0.0.0", port=8000)
+---

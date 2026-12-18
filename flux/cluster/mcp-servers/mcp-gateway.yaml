@@ -1,4 +1,3 @@
----
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -19,24 +18,28 @@ spec:
           image: ghcr.io/astral-sh/uv:python3.12-bookworm-slim
           command: ["uvx"]
           args:
-            - "mcp-proxy"
-            - "--named-server-config"
-            - "/config/servers.json"
-            - "--host"
-            - "0.0.0.0"
-            - "--port"
-            - "8000"
+            - "--from"
+            - "fastmcp"
+            - "python"
+            - "/config/gateway.py"
           ports:
             - name: http
               containerPort: 8000
+          env:
+            - name: UV_CACHE_DIR
+              value: /tmp/uv-cache
           volumeMounts:
             - name: config
               mountPath: /config
               readOnly: true
+            - name: uv-cache
+              mountPath: /tmp/uv-cache
       volumes:
         - name: config
           configMap:
             name: mcp-gateway-config
+        - name: uv-cache
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service

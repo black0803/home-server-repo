@@ -21,10 +21,10 @@ spec:
             - "mcp-grafana"
             - "--transport"
             - "sse"
-            - "--host"
-            - "0.0.0.0"
-            - "--port"
-            - "8000"
+            - "--address"
+            - "0.0.0.0:8000"
+            - "--allowed-hosts"
+            - "mcp-grafana.mcp.svc.cluster.local:8000,mcp-grafana:8000,localhost:8000"
           ports:
             - name: http
               containerPort: 8000
