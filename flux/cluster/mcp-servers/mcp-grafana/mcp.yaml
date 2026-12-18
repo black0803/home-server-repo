@@ -1,0 +1,53 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp-grafana
+  namespace: mcp
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mcp-grafana
+  template:
+    metadata:
+      labels:
+        app: mcp-grafana
+    spec:
+      containers:
+        - name: mcp-server
+          image: ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+          command: ["uvx"]
+          args:
+            - "mcp-grafana"
+            - "--transport"
+            - "sse"
+            - "--host"
+            - "0.0.0.0"
+            - "--port"
+            - "8000"
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: UV_CACHE_DIR
+              value: /tmp/uv-cache
+            - name: GRAFANA_URL
+              value: http://otel-lgtm.observability.svc.cluster.local:3000/grafana
+          volumeMounts:
+            - name: uv-cache
+              mountPath: /tmp/uv-cache
+      volumes:
+        - name: uv-cache
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp-grafana
+  namespace: mcp
+spec:
+  selector:
+    app: mcp-grafana
+  ports:
+    - port: 8000
+      targetPort: 8000
